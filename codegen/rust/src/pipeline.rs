@@ -269,11 +269,30 @@ impl<'a> PipelineGenerator<'a> {
         };
 
         let egress_loop = quote! {
+            // The last egress port takes the parsed headers and metadata;
+            // the ports before it get copies. Most packets have one egress
+            // port, so this usually avoids copying them at all. `ports` is
+            // never empty here.
+            let last = ports.len() - 1;
+            let mut igm_src = Some(#ingress_meta_var);
+            let mut egm_src = Some(#egress_meta_var);
+            let mut parsed_src = Some(parsed);
             ports.into_iter()
-                .filter_map(|eport| {
-                    let mut igm = #ingress_meta_var.clone();
-                    let mut egm = #egress_meta_var.clone();
-                    let mut parsed_ = parsed.clone();
+                .enumerate()
+                .filter_map(|(i, eport)| {
+                    let (mut igm, mut egm, mut parsed_) = if i == last {
+                        (
+                            igm_src.take().unwrap(),
+                            egm_src.take().unwrap(),
+                            parsed_src.take().unwrap(),
+                        )
+                    } else {
+                        (
+                            igm_src.as_ref().unwrap().clone(),
+                            egm_src.as_ref().unwrap().clone(),
+                            parsed_src.as_ref().unwrap().clone(),
+                        )
+                    };
 
                     //
                     // Run the egress block
@@ -312,11 +331,30 @@ impl<'a> PipelineGenerator<'a> {
         };
 
         let egress_loop_headers = quote! {
+            // The last egress port takes the parsed headers and metadata;
+            // the ports before it get copies. Most packets have one egress
+            // port, so this usually avoids copying them at all. `ports` is
+            // never empty here.
+            let last = ports.len() - 1;
+            let mut igm_src = Some(#ingress_meta_var);
+            let mut egm_src = Some(#egress_meta_var);
+            let mut parsed_src = Some(parsed);
             ports.into_iter()
-                .filter_map(|eport| {
-                    let mut igm = #ingress_meta_var.clone();
-                    let mut egm = #egress_meta_var.clone();
-                    let mut parsed_ = parsed.clone();
+                .enumerate()
+                .filter_map(|(i, eport)| {
+                    let (mut igm, mut egm, mut parsed_) = if i == last {
+                        (
+                            igm_src.take().unwrap(),
+                            egm_src.take().unwrap(),
+                            parsed_src.take().unwrap(),
+                        )
+                    } else {
+                        (
+                            igm_src.as_ref().unwrap().clone(),
+                            egm_src.as_ref().unwrap().clone(),
+                            parsed_src.as_ref().unwrap().clone(),
+                        )
+                    };
 
                     //
                     // Run the egress block
