@@ -49,9 +49,14 @@ fn user_prog_20() -> Result<(), anyhow::Error> {
     key.extend_from_slice(&SRC_PORT.to_le_bytes());
 
     npu.add_table_entry(
-        "ingress.configure_programs.src_ipv4_port_pkt",
+        "ingress.configure_programs.program_jump",
         "set_user_program_id",
-        &key,
+        &[
+            1, 5, 20, 0, 10,     // src_ip: 10.0.20.5 
+            0, 0, 0, 0, 0,       // dst_ip: wildcard
+            1, 160, 15,          // src_port: 4000 = (15(256) + 160))
+            0, 0, 0,             // dst_port: wildcard
+        ],
         &20u16.to_le_bytes(),
     );
 

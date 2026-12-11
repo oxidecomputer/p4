@@ -43,9 +43,14 @@ fn user_prog_10() -> Result<(), anyhow::Error> {
     npu.run();
 
     npu.add_table_entry(
-        "ingress.configure_programs.src_ipv4_pkt",
+        "ingress.configure_programs.program_jump",
         "set_user_program_id",
-        &[10, 0, 10, 5, 32],
+        &[
+            1, 5, 10, 0, 10,   // src_ip: 10.0.10.5
+            0, 0, 0, 0, 0,     // dst_ip: wildcard
+            0, 0, 0,           // src_port: wildcard
+            0, 0, 0,           // dst_port: wildcard
+        ],
         &10u16.to_le_bytes(),
     );
 
