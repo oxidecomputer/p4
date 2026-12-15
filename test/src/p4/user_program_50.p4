@@ -85,19 +85,10 @@ control ingress(
         egress.port = port;
     }
 
-    table src_port_match {
+    table udp_match {
         key = {
-            hdr.udp.src_port: exact;
-        }
-        actions = { 
-            check_port_match; 
-        }
-        default_action = NoAction;
-    }
-
-    table dst_port_match {
-        key = {
-            hdr.udp.dst_port: exact;
+            hdr.udp.src_port: ternary;
+            hdr.udp.dst_port: ternary;
         }
         actions = { 
             check_port_match; 
@@ -113,11 +104,7 @@ control ingress(
 
     apply {
         ingress.port_match = false;
-
-        src_port_match.apply();
-        if (ingress.port_match == false) { 
-            dst_port_match.apply(); 
-        }
+        udp_match.apply();
 
         if (ingress.port_match == true) {
             fwd.apply();

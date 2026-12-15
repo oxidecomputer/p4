@@ -75,11 +75,8 @@ control ingress(
     inout egress_metadata_t egress,
 ) {
 
-    action check_ip_match() {
+    action check_match() {
         ingress.ip_match = true;
-    }
-
-    action check_port_match() {
         ingress.port_match = true;
     }
 
@@ -89,42 +86,15 @@ control ingress(
         egress.port = port;
     }
 
-    table src_ipv4_match {
+    table ipv4_port_match {
         key = {
-            hdr.ipv4.src_addr: lpm;
+            hdr.ipv4.src_addr: ternary;
+            hdr.ipv4.dst_addr: ternary;
+            hdr.udp.src_port: ternary;
+            hdr.udp.dst_port: ternary;
         }
         actions = { 
-            check_ip_match; 
-        }
-        default_action = NoAction;
-    }
-
-    table dst_ipv4_match {
-        key = {
-            hdr.ipv4.dst_addr: lpm;
-        }
-        actions = { 
-            check_ip_match; 
-        }
-        default_action = NoAction;
-    }
-
-    table src_port_match {
-        key = {
-            hdr.udp.src_port: exact;
-        }
-        actions = { 
-            check_port_match; 
-        }
-        default_action = NoAction;
-    }
-
-    table dst_port_match {
-        key = {
-            hdr.udp.dst_port: exact;
-        }
-        actions = { 
-            check_port_match; 
+            check_match; 
         }
         default_action = NoAction;
     }
@@ -137,24 +107,10 @@ control ingress(
 
     apply {
         ingress.ip_match = false;
-        ingress.port_match = false;
-
-        src_ipv4_match.apply();
-        if (ingress.ip_match == false) { 
-            dst_ipv4_match.apply(); 
-            }
-
-        src_port_match.apply();
-        if (ingress.port_match == false) { 
-            dst_port_match.apply(); 
-            }
+        ipv4_port_match.apply();
 
         if (ingress.ip_match == true) {
-            if (ingress.port_match == true) {
-                fwd.apply();
-            } else {
-                drop();
-            }
+            fwd.apply();
         } else {
             drop();
         }

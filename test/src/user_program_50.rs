@@ -1,4 +1,4 @@
-use crate::dynamic_softnpu::{Interface4, RxFrame, SoftNpu};
+use crate::dynamic_softnpu::{Interface4, RxFrame, SoftNpu, ternary_ip_field, ternary_port_field};
 use crate::{dynamic_expect_frames as expect_frames, muffin_man};
 use std::net::Ipv4Addr;
 
@@ -44,46 +44,36 @@ fn user_prog_50() -> Result<(), anyhow::Error> {
 
     npu.run();
 
-    let target_ip = Ipv4Addr::new(10, 0, 50, 1);
-    let other_ip = Ipv4Addr::new(10, 1, 50, 10);
     let target_port: u16 = 5001;
     let other_port: u16 = 5010;
 
-    let port_key = target_port.to_le_bytes();
+    for (src, dst) in [(Some(target_port), None), (None, Some(target_port))] {
+        let mut jump_key = Vec::with_capacity(16);
+        jump_key.extend_from_slice(&ternary_ip_field(None));  // SRC_IP
+        jump_key.extend_from_slice(&ternary_ip_field(None));  // DST_IP
+        jump_key.extend_from_slice(&ternary_port_field(src)); // SRC_PORT
+        jump_key.extend_from_slice(&ternary_port_field(dst)); // DST_PORT
 
-    // src port table entries
-    npu.add_table_entry(
-        "ingress.configure_programs.src_port_pkt",
-        "set_user_program_id",
-        &port_key,
-        &50u16.to_le_bytes(),
-    );
+        npu.add_table_entry(
+            "ingress.configure_programs.program_jump",
+            "set_user_program_id",
+            &jump_key,
+            &50u16.to_le_bytes(),
+        );
 
-    npu.add_user_program_table_entry(
-        50,
-        "ingress.src_port_match",
-        "check_port_match",
-        &port_key,
-        &[],
-    );
+        let mut port_match_key = Vec::with_capacity(10);
+        port_match_key.extend_from_slice(&ternary_port_field(src)); // SRC_PORT
+        port_match_key.extend_from_slice(&ternary_port_field(dst)); // DST_PORT
 
-    // dst port table entries
-    npu.add_table_entry(
-        "ingress.configure_programs.dst_port_pkt",
-        "set_user_program_id",
-        &port_key,
-        &50u16.to_le_bytes(),
-    );
+        npu.add_user_program_table_entry(
+            50,
+            "ingress.udp_match",
+            "check_port_match",
+            &port_match_key,
+            &[],
+        );
+    }
 
-    npu.add_user_program_table_entry(
-        50,
-        "ingress.dst_port_match",
-        "check_port_match",
-        &port_key,
-        &[],
-    );
-
-    // fwd table entry
     npu.add_user_program_table_entry(
         50,
         "ingress.fwd",
@@ -95,8 +85,6 @@ fn user_prog_50() -> Result<(), anyhow::Error> {
     let msg = muffin_man!();
     let pkt0 = Interface4::new(phy0.clone(), Ipv4Addr::new(10, 0, 0, 5));
     let pkt1 = Interface4::new(phy1.clone(), Ipv4Addr::new(10, 0, 1, 5));
-    let target_src_ipv4 = Interface4::new(phy1.clone(), target_ip);
-    let other_src_ipv4 = Interface4::new(phy1.clone(), other_ip);
 
     // Basic ipv4 traffic: port 0 <-> port 1 swap (same as hub-style)
     let sent0 = pkt0.send_ipv4(phy1.mac, Ipv4Addr::new(10, 0, 1, 5), msg.0)?;
@@ -107,15 +95,15 @@ fn user_prog_50() -> Result<(), anyhow::Error> {
 
 
     // SRC_PORT matches target, jump to user_program_50.p4
-    let sent2 = target_src_ipv4.send_udp(phy0.mac, other_ip, target_port, other_port, msg.2)?;
+    let sent2 = pkt1.send_udp(phy0.mac, pkt0.addr, target_port, other_port, msg.2)?;
     expect_frames!(phy50, &[RxFrame::new(phy1.mac, ET, &sent2[28..])]);
 
     // DST_PORT matches target, jump to user_program_50.p4
-    let sent3 = other_src_ipv4.send_udp(phy0.mac, target_ip, other_port, target_port, msg.3)?;
+    let sent3 = pkt1.send_udp(phy0.mac, pkt0.addr, other_port, target_port, msg.3)?;
     expect_frames!(phy50, &[RxFrame::new(phy1.mac, ET, &sent3[28..])]);
 
     // Neither port matches, normal fwd swap
-    let sent4 = other_src_ipv4.send_udp(phy0.mac, other_ip, other_port, other_port, msg.4)?;
+    let sent4 = pkt1.send_udp(phy0.mac, pkt0.addr, other_port, other_port, msg.4)?;
     expect_frames!(phy0, &[RxFrame::new(phy1.mac, ET, &sent4[28..])]);
 
 

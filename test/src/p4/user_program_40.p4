@@ -68,19 +68,10 @@ control ingress(
         egress.port = port;
     }
 
-    table src_ipv4_match {
+    table ipv4_match {
         key = {
-            hdr.ipv4.src_addr: lpm;
-        }
-        actions = { 
-            check_ip_match; 
-        }
-        default_action = NoAction;
-    }
-
-    table dst_ipv4_match {
-        key = {
-            hdr.ipv4.dst_addr: lpm;
+            hdr.ipv4.src_addr: ternary;
+            hdr.ipv4.dst_addr: ternary;
         }
         actions = { 
             check_ip_match; 
@@ -96,11 +87,7 @@ control ingress(
 
     apply {
         ingress.ip_match = false;
-
-        src_ipv4_match.apply();
-        if (ingress.ip_match == false) { 
-            dst_ipv4_match.apply(); 
-            }
+        ipv4_match.apply();
 
         if (ingress.ip_match == true) {
             fwd.apply();

@@ -1,4 +1,4 @@
-use crate::dynamic_softnpu::{Interface4, RxFrame, SoftNpu};
+use crate::dynamic_softnpu::{Interface4, RxFrame, SoftNpu, ternary_ip_field, ternary_port_field};
 use crate::{dynamic_expect_frames as expect_frames, muffin_man};
 use std::net::Ipv4Addr;
 
@@ -53,75 +53,31 @@ fn user_prog_60() -> Result<(), anyhow::Error> {
     let target_port: u16 = 6001;
     let other_port: u16 = 6050;
 
-    let mut ip_key = target_ip.octets().to_vec();
-    ip_key.push(32); // lpm prefix length
-    let port_key = target_port.to_le_bytes();
+    for (src_ip, dst_ip) in [(Some(target_ip), None), (None, Some(target_ip))] {
+        for (src_port, dst_port) in [(Some(target_port), None), (None, Some(target_port))] {
+            let mut jump_key = Vec::with_capacity(16);
+            jump_key.extend_from_slice(&ternary_ip_field(src_ip)); // SRC_IP
+            jump_key.extend_from_slice(&ternary_ip_field(dst_ip)); // DST_IP
+            jump_key.extend_from_slice(&ternary_port_field(src_port)); // SRC_PORT
+            jump_key.extend_from_slice(&ternary_port_field(dst_port)); // DST_PORT
 
-    // src ipv4 table entries
-    npu.add_table_entry(
-        "ingress.configure_programs.src_ipv4_match",
-        "check_ip_match",
-        &ip_key,
-        &60u16.to_le_bytes(),
-    );
+            npu.add_table_entry(
+                "ingress.configure_programs.program_jump",
+                "set_user_program_id",
+                &jump_key,
+                &60u16.to_le_bytes(),
+            );
 
-    npu.add_user_program_table_entry(
-        60,
-        "ingress.src_ipv4_match",
-        "check_ip_match",
-        &ip_key,
-        &[],
-    );
+            npu.add_user_program_table_entry(
+                60,
+                "ingress.ipv4_port_match",
+                "check_match",
+                &jump_key,
+                &[],
+            );
+        }
+    }
 
-    // dst ipv4 table entries
-    npu.add_table_entry(
-        "ingress.configure_programs.dst_ipv4_match",
-        "check_ip_match",
-        &ip_key,
-        &60u16.to_le_bytes(),
-    );
-
-    npu.add_user_program_table_entry(
-        60,
-        "ingress.dst_ipv4_match",
-        "check_ip_match",
-        &ip_key,
-        &[],
-    );
-
-    // src port table entries
-    npu.add_table_entry(
-        "ingress.configure_programs.src_port_match",
-        "check_port_match",
-        &port_key,
-        &60u16.to_le_bytes(),
-    );
-
-    npu.add_user_program_table_entry(
-        60,
-        "ingress.src_port_match",
-        "check_port_match",
-        &port_key,
-        &[],
-    );
-
-    // dst port table entries
-    npu.add_table_entry(
-        "ingress.configure_programs.dst_port_match",
-        "check_port_match",
-        &port_key,
-        &60u16.to_le_bytes(),
-    );
-
-    npu.add_user_program_table_entry(
-        60,
-        "ingress.dst_port_match",
-        "check_port_match",
-        &port_key,
-        &[],
-    );
-
-    // fwd table entry
     npu.add_user_program_table_entry(
         60,
         "ingress.fwd",
