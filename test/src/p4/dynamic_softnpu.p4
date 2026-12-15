@@ -6,6 +6,7 @@ struct ingress_metadata_t {
     bit<16> user_program;
     bool ip_match;
     bool port_match;
+    bool ip_port_match;
 }
 
 struct egress_metadata_t {

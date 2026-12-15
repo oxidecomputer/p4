@@ -49,7 +49,7 @@ fn user_prog_60() -> Result<(), anyhow::Error> {
     npu.run();
 
     let target_ip = Ipv4Addr::new(10, 0, 60, 1);
-    let other_ip = Ipv4Addr::new(10, 1, 60, 50);
+    let other_ip = Ipv4Addr::new(10, 0, 60, 50);
     let target_port: u16 = 6001;
     let other_port: u16 = 6050;
 

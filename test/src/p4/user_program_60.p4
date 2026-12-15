@@ -76,8 +76,7 @@ control ingress(
 ) {
 
     action check_match() {
-        ingress.ip_match = true;
-        ingress.port_match = true;
+        ingress.ip_port_match = true;
     }
 
     action drop() { }
@@ -106,10 +105,10 @@ control ingress(
     }
 
     apply {
-        ingress.ip_match = false;
+        ingress.ip_port_match = false;
         ipv4_port_match.apply();
 
-        if (ingress.ip_match == true) {
+        if (ingress.ip_port_match == true) {
             fwd.apply();
         } else {
             drop();
