@@ -111,6 +111,31 @@ const MTU: usize = 1500;
 const RESUBMIT_STACK: u16 = 0x8000;
 const MAX_RESUBMIT_HOPS: u8 = 8;
 
+pub fn v4_key(addr: Ipv4Addr) -> [u8; 4] {
+    let k: u32 = addr.into();
+    k.to_le_bytes()
+}
+
+pub fn ternary_ip_field(addr: Option<Ipv4Addr>) -> [u8; 5] {
+    match addr {
+        Some(a) => {
+            let b = v4_key(a);
+            [1, b[0], b[1], b[2], b[3]]
+        }
+        None => [0, 0, 0, 0, 0],
+    }
+}
+
+pub fn ternary_port_field(port: Option<u16>) -> [u8; 3] {
+    match port {
+        Some(p) => {
+            let b = p.to_le_bytes();
+            [1, b[0], b[1]]
+        }
+        None => [0, 0, 0],
+    }
+}
+
 pub struct SoftNpu<P: p4rs::Pipeline> {
     pub pipeline: Arc<Mutex<Option<P>>>,
     inner_phys: Option<Vec<InnerPhy<RING, FBUF, MTU>>>,

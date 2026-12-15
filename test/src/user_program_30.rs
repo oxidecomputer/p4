@@ -1,4 +1,4 @@
-use crate::dynamic_softnpu::{Interface4, RxFrame, SoftNpu};
+use crate::dynamic_softnpu::{Interface4, RxFrame, SoftNpu, ternary_ip_field, ternary_port_field};
 use crate::{dynamic_expect_frames as expect_frames, muffin_man};
 use std::net::Ipv4Addr;
 
@@ -47,30 +47,33 @@ fn user_prog_30() -> Result<(), anyhow::Error> {
 
     npu.run();
 
-    for (addr, port) in [
-        (Ipv4Addr::new(10, 0, 30, 1), SRC_PORT1),
-        (Ipv4Addr::new(10, 0, 30, 1), SRC_PORT2),
-        (Ipv4Addr::new(10, 0, 30, 2), SRC_PORT1),
-        (Ipv4Addr::new(10, 0, 30, 2), SRC_PORT2),
-    ] {
-        let mut key = addr.octets().to_vec();
-        key.push(32); // lpm prefix length
-        key.extend_from_slice(&port.to_le_bytes());
+    for addr in [Ipv4Addr::new(10, 0, 30, 1), Ipv4Addr::new(10, 0, 30, 2)] {
+        for port in [SRC_PORT1, SRC_PORT2] {
+            let mut key = addr.octets().to_vec();
+            key.push(32); // lpm prefix length
+            key.extend_from_slice(&port.to_le_bytes());
 
-        npu.add_table_entry(
-            "ingress.configure_programs.src_ipv4_port_pkt",
-            "set_user_program_id",
-            &key,
-            &30u16.to_le_bytes(),
-        );
+            let mut jump_key = Vec::with_capacity(16);
+            jump_key.extend_from_slice(&ternary_ip_field(Some(addr)));   // SRC_IP
+            jump_key.extend_from_slice(&ternary_ip_field(None));         // DST_IP
+            jump_key.extend_from_slice(&ternary_port_field(Some(port))); // SRC_PORT
+            jump_key.extend_from_slice(&ternary_port_field(None));       // DST_PORT
 
-        npu.add_user_program_table_entry(
-            30,
-            "ingress.tbl",
-            "forward",
-            &key,
-            &30u16.to_le_bytes(),
-        );
+            npu.add_table_entry(
+                "ingress.configure_programs.program_jump",
+                "set_user_program_id",
+                &jump_key,
+                &30u16.to_le_bytes(),
+            );
+
+            npu.add_user_program_table_entry(
+                30,
+                "ingress.tbl",
+                "forward",
+                &key,
+                &30u16.to_le_bytes(),
+            );
+        }
     }
 
     let msg = muffin_man!();

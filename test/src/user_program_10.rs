@@ -1,4 +1,4 @@
-use crate::dynamic_softnpu::{Interface4, RxFrame, SoftNpu};
+use crate::dynamic_softnpu::{Interface4, RxFrame, SoftNpu, ternary_ip_field, ternary_port_field};
 use crate::{dynamic_expect_frames as expect_frames, muffins};
 use std::net::Ipv4Addr;
 
@@ -42,15 +42,17 @@ fn user_prog_10() -> Result<(), anyhow::Error> {
 
     npu.run();
 
+    let addr = Ipv4Addr::new(10, 0, 10, 5);
+    let mut jump_key = Vec::with_capacity(16);
+    jump_key.extend_from_slice(&ternary_ip_field(Some(addr))); // SRC_IP
+    jump_key.extend_from_slice(&ternary_ip_field(None));       // DST_IP
+    jump_key.extend_from_slice(&ternary_port_field(None));     // SRC_PORT
+    jump_key.extend_from_slice(&ternary_port_field(None));     // DST_PORT
+
     npu.add_table_entry(
         "ingress.configure_programs.program_jump",
         "set_user_program_id",
-        &[
-            1, 5, 10, 0, 10,   // src_ip: 10.0.10.5
-            0, 0, 0, 0, 0,     // dst_ip: wildcard
-            0, 0, 0,           // src_port: wildcard
-            0, 0, 0,           // dst_port: wildcard
-        ],
+        &jump_key,
         &10u16.to_le_bytes(),
     );
 
