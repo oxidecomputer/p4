@@ -58,12 +58,17 @@ control ingress(
     inout egress_metadata_t egress,
 ) {
 
-    action drop() { 
-        egress.drop = true;
-    }
-
     action forward(bit<16> port) {
         egress.port = port;
+    }
+
+    // The port is carried back to switch.p4, which egresses the packet there.
+    action modify(bit<16> port) {
+        egress.port = port + 16w0x4000;
+    }
+
+    action drop() { 
+        egress.port = 16w0x7fff;
     }
 
     table tbl {
@@ -71,9 +76,9 @@ control ingress(
             hdr.ipv4.src_addr: lpm;
         }
         actions = {
-            drop;
             forward;
-            forward_rewrite;
+            modify;
+            drop;
         }
         default_action = drop;
     }

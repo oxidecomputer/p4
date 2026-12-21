@@ -110,6 +110,10 @@ const FBUF: usize = 4096;
 const MTU: usize = 1500;
 const RESUBMIT_STACK: u16 = 0x8000;
 const MAX_RESUBMIT_HOPS: u8 = 8;
+// A user program returns a verdict in egress.port; switch.p4 carries it out:
+//   port            forward to port
+//   0x4000 | port   modify, then forward to port
+//   0x7fff          drop
 
 pub fn v4_key(addr: Ipv4Addr) -> [u8; 4] {
     let k: u32 = addr.into();
@@ -268,10 +272,6 @@ impl<P: p4rs::Pipeline + 'static> SoftNpu<P> {
 
                         // user program -> switch. Tag carries the user program's chosen port.
                         for (buf, up_port) in returned {
-                            if up_port >= RESUBMIT_STACK {
-                                eprintln!("dropping packet: program {program_id} chose invalid port {up_port:#x}");
-                                continue;
-                            }
                             let mut in_pkt = packet_in::new(&buf[..]);
                             let mut guard = pipeline.lock().unwrap();
                             for (o, p) in guard.as_mut().unwrap().process_packet(RESUBMIT_STACK | up_port, &mut in_pkt) {

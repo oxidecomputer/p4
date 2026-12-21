@@ -145,6 +145,20 @@ control ingress(
         // Return pass from a user program: the tag carries the port it chose.
         // ingress.port is stored LE in an Msb0 bitvec, so the 0x8000 flag is bit index 8, not 15.
         if (ingress.port[8:8] == 1w1) {
+            // Drop: 0x8000 | 0x7fff. Must come first, since 0xffff also has the 0x4000 bit set.
+            if (ingress.port == 16w0xffff) {
+                egress.drop = true;
+                return;
+            }
+
+            // Modify: 0x4000 bit set. LE storage puts bit 14 at index 9 (bit 15 is at 8).
+            if (ingress.port[9:9] == 1w1) {
+                hdr.ethernet.src_addr = 48w0x020000000010;
+                egress.port = ingress.port - 16w0xc000;
+                return;
+            }
+
+            // Forward
             egress.port = ingress.port - 16w0x8000;
             return;
         }
