@@ -101,7 +101,7 @@ fn user_prog_10() -> Result<(), anyhow::Error> {
     assert_eq!(phy1.rx_count(), 1usize); // sent0
 
     assert_eq!(phy10.tx_count(), 0usize);
-    assert_eq!(phy10.rx_count(), 4usize); // sent2, sent3, sent4, sent5
+    assert_eq!(phy10.rx_count(), 4usize); // sent2, sent3, sent4, sent5 via switch -> user_program -> switch
 
     Ok(())
 }

@@ -119,7 +119,7 @@ fn user_prog_30() -> Result<(), anyhow::Error> {
     assert_eq!(phy1.rx_count(), 1usize); // sent0
 
     assert_eq!(phy30.tx_count(), 0usize);
-    assert_eq!(phy30.rx_count(), 6usize); // sent2, sent3, sent4, sent5, sent6, sent7
+    assert_eq!(phy30.rx_count(), 6usize); // sent2, sent3, sent4, sent5, sent6, sent7 via switch -> user_program -> switch
 
     Ok(())
 }

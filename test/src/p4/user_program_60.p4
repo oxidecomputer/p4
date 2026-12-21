@@ -79,8 +79,10 @@ control ingress(
         ingress.ip_port_match = true;
     }
 
-    action drop() { }
-
+    action drop() { 
+        egress.drop = true;
+    }
+    
     action forward(bit<16> port) {
         egress.port = port;
     }

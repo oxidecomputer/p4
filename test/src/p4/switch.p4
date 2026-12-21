@@ -105,7 +105,9 @@ control default_traffic_flow(
     inout ingress_metadata_t ingress,
     inout egress_metadata_t egress,
 ) {
-    action drop() { }
+    action drop() { 
+        egress.drop = true;
+    }
 
     action forward(bit<16> port) {
         egress.port = port;
@@ -140,8 +142,14 @@ control ingress(
     default_traffic_flow() default_traffic_flow;
 
     apply {
-        configure_programs.apply(hdr, ingress, egress);
+        // Return pass from a user program: the tag carries the port it chose.
+        // ingress.port is stored LE in an Msb0 bitvec, so the 0x8000 flag is bit index 8, not 15.
+        if (ingress.port[8:8] == 1w1) {
+            egress.port = ingress.port - 16w0x8000;
+            return;
+        }
 
+        configure_programs.apply(hdr, ingress, egress);
         if (ingress.user_program == 16w0) {
             default_traffic_flow.apply(hdr, ingress, egress);
         }

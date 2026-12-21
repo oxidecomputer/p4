@@ -58,7 +58,9 @@ control ingress(
     inout egress_metadata_t egress,
 ) {
 
-    action drop() { }
+    action drop() { 
+        egress.drop = true;
+    }
 
     action forward(bit<16> port) {
         egress.port = port;
@@ -71,6 +73,7 @@ control ingress(
         actions = {
             drop;
             forward;
+            forward_rewrite;
         }
         default_action = drop;
     }

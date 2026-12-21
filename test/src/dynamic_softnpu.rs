@@ -228,14 +228,19 @@ impl<P: p4rs::Pipeline + 'static> SoftNpu<P> {
                     
                     let port = i as u16;
 
-                    let mut output = {
+                    // Flatten pipeline output into owned bytes so it can be re-fed to another pipeline.
+                    let mut output: Vec<(Vec<u8>, u16)> = {
                         let mut guard = pipeline.lock().unwrap();
-                        guard.as_mut().expect("pipeline not initialized").process_packet(port, &mut pkt)
+                        guard.as_mut().expect("pipeline not initialized")
+                            .process_packet(port, &mut pkt)
+                            .into_iter()
+                            .map(|(o, p)| ([o.header_data.as_slice(), o.payload_data].concat(), p))
+                            .collect()
                     };
 
                     let mut hops = 0u8;
                     while let Some(idx) = output.iter().position(|(_, p)| *p >= RESUBMIT_STACK) {
-                        let (_, marker) = output.remove(idx);
+                        let (bytes, marker) = output.remove(idx);
                         let program_id = marker - RESUBMIT_STACK;
                         hops += 1;
                         if hops > MAX_RESUBMIT_HOPS {
@@ -243,22 +248,40 @@ impl<P: p4rs::Pipeline + 'static> SoftNpu<P> {
                             eprintln!("dropping packet: exceeded max resubmit hops (target {program_id})");
                             continue;
                         }
-                        let mut guard = user_program.lock().unwrap();
-                        match guard.get_mut(&program_id) {
-                            Some(user_pipeline) => {
-                                softnpu_runtime_provider::resubmit!(|| program_id);
-                                let mut resubmit_pkt = packet_in::new(content);
-                                let mut resubmitted = user_pipeline.process_packet(port, &mut resubmit_pkt);
-                                output.append(&mut resubmitted);
-                            }
-                            None => {
+
+                        // switch -> user program. Empty result = user program dropped it.
+                        // Keep the port the user program's rule sets; switch.p4 egresses to it.
+                        let returned: Vec<(Vec<u8>, u16)> = {
+                            let mut guard = user_program.lock().unwrap();
+                            let Some(up) = guard.get_mut(&program_id) else {
                                 softnpu_runtime_provider::resubmit_no_program!(|| program_id);
                                 eprintln!("dropping packet: no user program loaded for id {program_id}");
+                                continue;
+                            };
+                            softnpu_runtime_provider::resubmit!(|| program_id);
+                            let mut in_pkt = packet_in::new(&bytes[..]);
+                            up.process_packet(port, &mut in_pkt)
+                                .into_iter()
+                                .map(|(o, p)| ([o.header_data.as_slice(), o.payload_data].concat(), p))
+                                .collect()
+                        };
+
+                        // user program -> switch. Tag carries the user program's chosen port.
+                        for (buf, up_port) in returned {
+                            if up_port >= RESUBMIT_STACK {
+                                eprintln!("dropping packet: program {program_id} chose invalid port {up_port:#x}");
+                                continue;
+                            }
+                            let mut in_pkt = packet_in::new(&buf[..]);
+                            let mut guard = pipeline.lock().unwrap();
+                            for (o, p) in guard.as_mut().unwrap().process_packet(RESUBMIT_STACK | up_port, &mut in_pkt) {
+                                output.push(([o.header_data.as_slice(), o.payload_data].concat(), p));
                             }
                         }
+
                     }
 
-                    for (out_pkt, out_port) in &output {
+                    for (bytes, out_port) in &output {
                         let out_port = *out_port as usize;
                         //
                         // get frame for packet
@@ -269,17 +292,13 @@ impl<P: p4rs::Pipeline + 'static> SoftNpu<P> {
                         let fp = fps.next().unwrap();
 
                         //
-                        // emit headers
+                        // emit headers + payload
                         //
-                        eg.write_at(fp, out_pkt.header_data.as_slice(), 0);
 
-                        //
-                        // emit payload
-                        //
                         eg.write_at(
                             fp,
-                            out_pkt.payload_data,
-                            out_pkt.header_data.len(),
+                            bytes.as_slice(),
+                            0,
                         );
 
                         egress_count[out_port] += 1;
