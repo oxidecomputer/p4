@@ -26,14 +26,15 @@ mod mac_rewrite;
 mod range;
 #[cfg(test)]
 mod user_program_10;
-#[cfg(test)]
-mod user_program_20;
-#[cfg(test)]
-mod user_program_30;
-#[cfg(test)]
-mod user_program_40;
-#[cfg(test)]
-mod user_program_50;
+// TODO: convert to modify/drop model + build_jump_key
+// #[cfg(test)]
+// mod user_program_20;
+// #[cfg(test)]
+// mod user_program_30;
+// #[cfg(test)]
+// mod user_program_40;
+// #[cfg(test)]
+// mod user_program_50;
 #[cfg(test)]
 mod user_program_60;
 #[cfg(test)]

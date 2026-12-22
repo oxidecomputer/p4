@@ -33,6 +33,7 @@ header ipv4_t {
     bit<32> dst_addr;
 }
 
+// Written for eth/ipv4 traffic only.
 parser parse(
     packet_in pkt,
     out headers_t hdr,
@@ -52,23 +53,33 @@ parser parse(
     }
 }
 
+// User program: may only modify or drop. It never chooses a port; it
+// returns a drop indicator in egress.port (0 = continue, 1 = drop) and
+// switch.p4 routes or drops the returned packet.
 control ingress(
     inout headers_t hdr,
     inout ingress_metadata_t ingress,
     inout egress_metadata_t egress,
 ) {
 
-    action forward(bit<16> port) {
-        egress.port = port;
-    }
-
-    // The port is carried back to switch.p4, which egresses the packet there.
-    action modify(bit<16> port) {
-        egress.port = port + 16w0x4000;
-    }
-
     action drop() { 
-        egress.port = 16w0x7fff;
+        egress.port = 16w1;
+    }
+
+    action set_src_mac(bit<48> mac) {
+        hdr.ethernet.src_addr = mac;
+    }
+
+    action set_dst_mac(bit<48> mac) {
+        hdr.ethernet.dst_addr = mac;
+    }
+
+    action set_src_ip(bit<32> addr) {
+        hdr.ipv4.src_addr = addr;
+    }
+
+    action set_dst_ip(bit<32> addr) {
+        hdr.ipv4.dst_addr = addr;
     }
 
     table tbl {
@@ -76,14 +87,17 @@ control ingress(
             hdr.ipv4.src_addr: lpm;
         }
         actions = {
-            forward;
-            modify;
             drop;
+            set_src_mac;
+            set_dst_mac;
+            set_src_ip;
+            set_dst_ip;
         }
-        default_action = drop;
+        default_action = NoAction;
     }
 
     apply {
+        egress.port = 16w0;     // default: continue (p4rs needs a port set or it discards)
         tbl.apply();
     }
 

@@ -1,4 +1,4 @@
-use crate::dynamic_softnpu::{Interface4, RxFrame, SoftNpu, ternary_ip_field, ternary_port_field};
+use crate::dynamic_softnpu::{build_jump_key, Interface4, JumpMatch, RxFrame, SoftNpu};
 use crate::{dynamic_expect_frames as expect_frames, muffin_man};
 use std::net::Ipv4Addr;
 
@@ -8,34 +8,32 @@ mod user_program_10 {
 
 const ET: u16 = 0x0800;
 
-/// Source MAC written only by user_program_10's `modify` action.
+/// Source MAC that program 10's `set_src_mac` rule writes for 10.0.10.7.
 const MODIFY_MAC: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x10];
 
-
 ///
-///   switch.p4 -> user_program_10.p4 -> switch.p4 -> port chosen by program 10
+///   switch.p4 -> user_program_10.p4 -> switch.p4 -> route_ipv4 -> phy10
 ///
-///   src 10.0.10.5  -> `forward(10)`          -> back to switch -> phy10, unchanged
-///   src 10.0.10.6  -> no entry, `drop`       -> nothing returned
-///   src 10.0.10.7  -> `modify(10)`           -> back to switch -> phy10, src MAC rewritten
-///   anything else  -> no program_jump match  -> 0 <-> 1 swap
+///   src 10.0.10.5  -> no rule, continue        -> switch routes -> phy10, unchanged
+///   src 10.0.10.6  -> `drop` rule              -> switch drops it
+///   src 10.0.10.7  -> `set_src_mac` rule       -> switch routes -> phy10, src MAC rewritten
+///   anything else  -> no program_jump match    -> 0 <-> 1 swap
 ///
 ///                    *~~~~~~~~~~~~~~~*   jump (program_jump)   *~~~~~~~~~~~~~~~~~~~~~*
 ///                    ~               ~ ----------------------> ~                     ~
 ///                    ~   switch.p4   ~                         ~  user_program_10.p4 ~
 ///                    ~   (system)    ~ <---------------------- ~     (program 10)    ~
-///                    ~               ~  return + chosen port   ~                     ~
+///                    ~               ~ return + drop indicator ~                     ~
 ///                    *~~~~~~~~~~~~~~~*                         *~~~~~~~~~~~~~~~~~~~~~*
 ///                     |       |     |
 ///             rx | tx |       |     +-------------------------------+
-///                v    |       |   tx | rx                           | tx (returned)
-///  *=======*          |       |      v      *=======*           *========*
+///                v    |       |  tx | rx                            | tx (routed)
+///  *=======*          |       |     v       *=======*           *========*
 ///  |       | ---------+       +-----------  |       |           |        |
 ///  | phy 0 |                                | phy 1 |           | phy 10 |
 ///  |       | <--------+       +-----------> |       |           |        |
 ///  *=======*                                *=======*           *========*
-///                                                                        *========*
-
+/// 
 
 #[test]
 fn user_prog_10() -> Result<(), anyhow::Error> {
@@ -53,37 +51,47 @@ fn user_prog_10() -> Result<(), anyhow::Error> {
     let modify_ip = Ipv4Addr::new(10, 0, 10, 7);
 
     // All three sources jump to program 10
+    // switch: send 10.10.5/.6/.7 to program 10
     for addr in [fwd_ip, drop_ip, modify_ip] {
-        let mut jump_key = Vec::with_capacity(16);
-        jump_key.extend_from_slice(&ternary_ip_field(Some(addr))); // SRC_IP
-        jump_key.extend_from_slice(&ternary_ip_field(None));       // DST_IP
-        jump_key.extend_from_slice(&ternary_port_field(None));     // SRC_PORT
-        jump_key.extend_from_slice(&ternary_port_field(None));     // DST_PORT
-
+        let jump_key = build_jump_key(&JumpMatch { src_ipv4: Some(addr), ..Default::default() });
+        
         npu.add_table_entry(
             "ingress.configure_programs.program_jump",
             "set_user_program_id",
             &jump_key,
             &10u16.to_le_bytes(),
         );
-
-        // Program 10 decides the outcome. drop_ip deliberately has no entry -> default drop.
-        npu.add_user_program_table_entry(
-            10,
-            "ingress.tbl",
-            "forward",
-            &[10, 0, 10, 5, 32],
-            &10u16.to_le_bytes(),
-        );
-
-        npu.add_user_program_table_entry(
-            10,
-            "ingress.tbl",
-            "modify",
-            &[10, 0, 10, 7, 32],
-            &10u16.to_le_bytes(),
-        );
     }
+
+    // user program 10 rules (LPM key: address + prefix length)
+    npu.add_user_program_table_entry(
+        10,
+        "ingress.tbl",
+        "drop",
+        &[10, 0, 10, 6, 32],
+        &[],
+    );
+
+    let mut mac = MODIFY_MAC;
+    mac.reverse(); // params are stored LE
+
+    npu.add_user_program_table_entry(
+        10,
+        "ingress.tbl",
+        "set_src_mac",
+        &[10, 0, 10, 7, 32],
+        &mac,
+    );
+
+    // 10.0.10.5: no rule, so it forwards to switch unchanged
+
+    //switch: route returned packets to phy10 (use the test's destination IP)
+    npu.add_table_entry(
+        "ingress.post_user_program.route_ipv4",
+        "forward",
+        &[10, 0, 0, 0, 8],
+        &10u16.to_le_bytes(),
+    );
 
     let msg          = muffin_man!();
     let pkt0         = Interface4::new(phy0.clone(), Ipv4Addr::new(10, 0, 0, 5));

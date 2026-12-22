@@ -110,23 +110,39 @@ const FBUF: usize = 4096;
 const MTU: usize = 1500;
 const RESUBMIT_STACK: u16 = 0x8000;
 const MAX_RESUBMIT_HOPS: u8 = 8;
-// A user program returns a verdict in egress.port; switch.p4 carries it out:
-//   port            forward to port
-//   0x4000 | port   modify, then forward to port
-//   0x7fff          drop
+// User-level indicator a user program returns in egress.port. User programs
+// never choose ports; switch.p4 resumes on the returned packet and routes it.
+const USER_CONTINUE: u16 = 0;
+const USER_DROP: u16 = 1;
 
 pub fn v4_key(addr: Ipv4Addr) -> [u8; 4] {
     let k: u32 = addr.into();
     k.to_le_bytes()
 }
 
-pub fn ternary_ip_field(addr: Option<Ipv4Addr>) -> [u8; 5] {
+pub fn v6_key(addr: Ipv6Addr) -> [u8; 16] {
+    let k: u128 = addr.into();
+    k.to_le_bytes()
+}
+
+pub fn ternary_ipv4_field(addr: Option<Ipv4Addr>) -> [u8; 5] {
     match addr {
         Some(a) => {
             let b = v4_key(a);
             [1, b[0], b[1], b[2], b[3]]
         }
         None => [0, 0, 0, 0, 0],
+    }
+}
+
+pub fn ternary_ipv6_field(addr: Option<Ipv6Addr>) -> [u8; 17] {
+    match addr {
+        Some(a) => {
+            let b = v6_key(a);
+            [1, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+            b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]
+        }
+        None => [0; 17],
     }
 }
 
@@ -138,6 +154,55 @@ pub fn ternary_port_field(port: Option<u16>) -> [u8; 3] {
         }
         None => [0, 0, 0],
     }
+}
+
+pub fn ternary_u8_field(v: Option<u8>) -> [u8; 2] {
+    match v {
+        Some(b) => [1, b],
+        None => [0, 0],
+    }
+}
+
+pub fn ternary_mac_field(mac: Option<[u8; 6]>) -> [u8; 7] {
+    match mac {
+        Some(m) => {
+            // LE storage, like v4_key
+            [1, m[5], m[4], m[3], m[2], m[1], m[0]]
+        }
+        None => [0, 0, 0, 0, 0, 0, 0]
+    }
+}
+
+// Build a program_jump key; unspecified fields are wildcards.
+#[derive(Default)]
+pub struct JumpMatch {
+    pub vlan_tci: Option<u16>,
+    pub src_mac:  Option<[u8; 6]>,
+    pub dst_mac:  Option<[u8; 6]>,
+    pub src_ipv4: Option<Ipv4Addr>,
+    pub dst_ipv4: Option<Ipv4Addr>,
+    pub src_ipv6: Option<Ipv6Addr>,
+    pub dst_ipv6: Option<Ipv6Addr>,
+    pub udp_src:  Option<u16>,
+    pub udp_dst:  Option<u16>,
+    pub tcp_src:  Option<u16>,
+    pub tcp_dst:  Option<u16>, 
+}
+
+pub fn build_jump_key(m: &JumpMatch) -> Vec<u8> {
+    let mut key = Vec::with_capacity(73);
+    key.extend_from_slice(&ternary_port_field(m.vlan_tci)); // VLAN_TCI
+    key.extend_from_slice(&ternary_mac_field(m.src_mac));   // SRC_MAC
+    key.extend_from_slice(&ternary_mac_field(m.dst_mac));   // DST_MAC
+    key.extend_from_slice(&ternary_ipv4_field(m.src_ipv4)); // SRC_IPV4
+    key.extend_from_slice(&ternary_ipv4_field(m.dst_ipv4)); // DST_IPV4
+    key.extend_from_slice(&ternary_ipv6_field(m.src_ipv6)); // SRC_IPV6
+    key.extend_from_slice(&ternary_ipv6_field(m.dst_ipv6)); // DST_IPV6
+    key.extend_from_slice(&ternary_port_field(m.udp_src));  // UDP_SRC_PORT
+    key.extend_from_slice(&ternary_port_field(m.udp_dst));  // UDP_DST_PORT
+    key.extend_from_slice(&ternary_port_field(m.tcp_src));  // TCP_SRC_PORT
+    key.extend_from_slice(&ternary_port_field(m.tcp_dst));  // TCP_DST_PORT
+    key
 }
 
 pub struct SoftNpu<P: p4rs::Pipeline> {
@@ -253,8 +318,8 @@ impl<P: p4rs::Pipeline + 'static> SoftNpu<P> {
                             continue;
                         }
 
-                        // switch -> user program. Empty result = user program dropped it.
-                        // Keep the port the user program's rule sets; switch.p4 egresses to it.
+                        // switch -> user program. It may modify the packet and returns a drop
+                        // indicator (USER_CONTINUE / USER_DROP), nothing else.
                         let returned: Vec<(Vec<u8>, u16)> = {
                             let mut guard = user_program.lock().unwrap();
                             let Some(up) = guard.get_mut(&program_id) else {
@@ -270,17 +335,21 @@ impl<P: p4rs::Pipeline + 'static> SoftNpu<P> {
                                 .collect()
                         };
 
-                        // user program -> switch. Tag carries the user program's chosen port.
-                        for (buf, up_port) in returned {
+                        // user program -> switch. Re-run the switch with RESUBMIT_STACK | indicator so
+                        // switch.p4 drops or routes the (possibly modified) packet.
+                        for (buf, indicator) in returned {
+                            if indicator != USER_CONTINUE && indicator != USER_DROP {
+                                eprintln!("dropping packet: program {program_id} returned invalid indicator {indicator:#x}");
+                                continue;
+                            }
                             let mut in_pkt = packet_in::new(&buf[..]);
                             let mut guard = pipeline.lock().unwrap();
-                            for (o, p) in guard.as_mut().unwrap().process_packet(RESUBMIT_STACK | up_port, &mut in_pkt) {
+                            for (o, p) in guard.as_mut().unwrap().process_packet(RESUBMIT_STACK | indicator, &mut in_pkt) {
                                 output.push(([o.header_data.as_slice(), o.payload_data].concat(), p));
                             }
                         }
-
                     }
-
+                    
                     for (bytes, out_port) in &output {
                         let out_port = *out_port as usize;
                         //
