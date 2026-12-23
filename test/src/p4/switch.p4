@@ -79,7 +79,17 @@ parser parse(
     out headers_t hdr,
     inout ingress_metadata_t ingress,
 ){
+    // Return pass with the drop indicator (0x8001): skip parsing entirely.
+    // ingress drops on ingress.port alone, no headers needed.
     state start {
+        if (ingress.port == 16w0x8001) {
+            transition accept;
+        } else {
+            transition ethernet;
+        }
+    }
+
+    state ethernet {
         pkt.extract(hdr.ethernet);
         if (hdr.ethernet.ether_type == 16w0x8100) {
             transition vlan;
@@ -288,10 +298,12 @@ control ingress(
         // (0 = continue, 1 = drop). User programs never choose ports.
         // ingress.port is stored LE in an Msb0 bitvec, so the 0x8000 flag is bit index 8, not 15.
         if (ingress.port[8:8] == 1w1) {
+            // Drop: the parser skipped this packet, so no headers are valid.
             if (ingress.port == 16w0x8001) {
                 egress.drop = true;
                 return;
             }
+            // Continue: re-parsed (possibly modified) packet, route it.
             post_user_program.apply(hdr, ingress, egress);
             return;
         }

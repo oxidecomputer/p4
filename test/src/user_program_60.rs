@@ -41,6 +41,7 @@ fn build_rule_key(m: &RuleMatch) -> Vec<u8> {
 ///
 ///   Part 1, program_jump matching: every way traffic can be sent to a user program.
 ///   Diverted traffic goes switch -> program 60 -> switch -> route_ipv4 (10.0.60.0/24) -> phy60.
+///   Program 60 has no rules for these flows, so they return unchanged (re-parsed by the switch).
 ///
 ///   IP + port   src or dst 10.0.60.1  AND  src or dst port 6001   (was 20, 30, 60)
 ///   IP only     src 10.0.60.3, or dst 10.0.60.2, any/no ports     (was 40)
@@ -49,8 +50,9 @@ fn build_rule_key(m: &RuleMatch) -> Vec<u8> {
 ///
 ///   Part 2, program 60 rules (keys on eth/ipv4/udp fields):
 ///
-///   dst .20 + protocol UDP          -> drop          -> switch drops it
+///   dst .20 + protocol UDP          -> drop          -> switch drops it (no re-parse)
 ///   dst .20, not UDP                -> no rule       -> phy60, unchanged
+///                                      (program_jump has no protocol field, so it can't skip this jump)
 ///   dst .21 + udp dst 6021          -> set_src_mac   -> phy60 with MODIFY_MAC
 ///   dst .21, other port             -> no rule       -> phy60, unchanged
 ///   src/dst MAC + dst .22           -> set_dst_ip    -> 10.0.1.5 has no route -> switch drops it

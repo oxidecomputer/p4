@@ -43,8 +43,9 @@ parser parse(
         pkt.extract(hdr.ethernet);
         if (hdr.ethernet.ether_type == 16w0x0800) {
             transition ipv4;
+        } else {
+            transition accept;
         }
-        transition accept;
     }
 
     state ipv4 {
@@ -54,8 +55,9 @@ parser parse(
 }
 
 // User program: may only modify or drop. It never chooses a port; it
-// returns a drop indicator in egress.port (0 = continue, 1 = drop) and
-// switch.p4 routes or drops the returned packet.
+// returns a drop indicator in egress.port (0 = continue, 1 = drop).
+//   drop:     switch.p4 drops it on 0x8001 without parsing it again
+//   continue: switch.p4 parses the (possibly modified) packet and routes it
 control ingress(
     inout headers_t hdr,
     inout ingress_metadata_t ingress,
@@ -82,6 +84,7 @@ control ingress(
         hdr.ipv4.dst_addr = addr;
     }
 
+    // Per-flow rules: the rule picks the action and supplies the new value.
     table tbl {
         key = {
             hdr.ipv4.src_addr: lpm;
